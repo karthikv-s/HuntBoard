@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HuntBoard – Job Application Tracker</title>
-<meta name="claude:search" content="A job application tracker with a drag-and-drop kanban board, interview dates, follow-up reminders, a job-description skill matcher and search-funnel analytics. Add roles, move them through Saved, Applied, Interview, Offer and Rejected, and see response rates and stalled applications. Similar to Huntr or Teal. Data stays in the browser, with JSON export and import.">
+<meta name="claude:search" content="A job application tracker with a drag-and-drop kanban board, interview dates, follow-up reminders, a job-description skill matcher, a remote job search and search-funnel analytics. Add roles, move them through Saved, Applied, Interview, Offer and Rejected, and see response rates and stalled applications. Similar to Huntr or Teal. Data stays in the browser, with JSON export and import.">
 <style>
 :root{--bg:#f6f5f1;--card:#fff;--ink:#1c1b19;--mute:#6c6a64;--line:#e3e0d8;--acc:#0f766e;--acc2:#115e59;--warn:#b45309;--bad:#b91c1c;--ok:#15803d;--shadow:0 1px 2px rgba(0,0,0,.06)}
 @media(prefers-color-scheme:dark){:root{--bg:#141412;--card:#1e1e1b;--ink:#efede6;--mute:#9b988f;--line:#33322d;--acc:#2dd4bf;--acc2:#5eead4;--warn:#fbbf24;--bad:#f87171;--ok:#4ade80;--shadow:none}}
@@ -43,6 +43,7 @@ main{padding:20px;max-width:1500px;margin:0 auto}
   <div class="logo">Hunt<b>Board</b></div>
   <div class="tabs" role="tablist">
     <button class="tab" role="tab" id="t-board" aria-selected="true">Board</button>
+    <button class="tab" role="tab" id="t-jobs" aria-selected="false">Find jobs</button>
     <button class="tab" role="tab" id="t-stats" aria-selected="false">Insights</button>
     <button class="tab" role="tab" id="t-data" aria-selected="false">Data</button>
   </div>
@@ -60,6 +61,14 @@ main{padding:20px;max-width:1500px;margin:0 auto}
       <span id="sampleNote" style="color:var(--mute);font-size:13px"></span><button class="btn sm" id="clrSample" hidden>Clear sample data</button>
     </div>
     <div class="board" id="board"></div>
+  </section>
+  <section id="v-jobs" hidden>
+    <div class="bar">
+      <input type="search" id="jq" placeholder="e.g. react, data analyst, flutter, intern" aria-label="Job search">
+      <button class="btn pri" id="jgo">Search remote jobs</button>
+    </div>
+    <p class="note" style="margin-top:0">Pulls live remote listings from Remotive and Arbeitnow and ranks them by how well they match your skills (set them on the Data tab). Needs internet.</p>
+    <div id="jres"></div>
   </section>
   <section id="v-stats" hidden></section>
   <section id="v-data" hidden></section>
@@ -138,6 +147,16 @@ textarea.io{width:100%;min-height:160px;font:12px/1.4 ui-monospace,monospace;pad
 .toast{display:flex;align-items:center}
 .prof textarea{width:100%;min-height:70px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
 </style>
+<style>
+.job{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:10px}
+.job h4{margin:0 0 2px;font-size:16px}
+.job .meta{color:var(--mute);font-size:13px;margin-bottom:8px}
+.job .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.job a.btn{text-decoration:none;display:inline-block;color:var(--ink)}
+.pct{font-weight:700;color:var(--acc)}
+.syncst{font-size:13px;color:var(--mute);margin-top:8px}
+.tokin{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);margin:6px 0}
+</style>
 <div class="modal" id="modal" hidden>
   <form class="sheet" id="form">
     <h2 id="mTitle">Add application</h2>
@@ -147,7 +166,7 @@ textarea.io{width:100%;min-height:160px;font:12px/1.4 ui-monospace,monospace;pad
       <label>Work mode<select id="fMode"><option>Remote</option><option>Hybrid</option><option>On-site</option></select></label>
       <label>Priority<select id="fPrio"><option>Medium</option><option>High</option><option>Low</option></select></label>
       <label>Stage<select id="fStage"></select></label>
-      <label>Source<select id="fSrc"><option>LinkedIn</option><option>Company site</option><option>Referral</option><option>Naukri</option><option>Wellfound</option><option>Internshala</option><option>Other</option></select></label>
+      <label>Source<select id="fSrc"><option>LinkedIn</option><option>Company site</option><option>Referral</option><option>Naukri</option><option>Remotive</option><option>Arbeitnow</option><option>Wellfound</option><option>Internshala</option><option>Other</option></select></label>
       <label>Date applied<input type="date" id="fApplied"></label>
       <label>Follow up on<input type="date" id="fFollow"></label>
       <label>Pay / stipend<input id="fPay" placeholder="e.g. ₹25k/month"></label>
@@ -173,7 +192,7 @@ textarea.io{width:100%;min-height:160px;font:12px/1.4 ui-monospace,monospace;pad
 const STAGES=['Saved','Applied','Interview','Offer','Rejected'];
 const KEY='huntboard.v1';
 const DAY=864e5;
-let state={apps:[],sample:false,skills:'',goal:5};
+let state={apps:[],sample:false,skills:'',goal:5,del:{},smod:0};
 let editId=null,dragId=null;
 const $=id=>document.getElementById(id);
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
@@ -183,10 +202,20 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 function shift(n){const d=new Date();d.setDate(d.getDate()+n);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 
-function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}scheduleNotifs()}
+let snap={},snapS='';
+function buildSnap(){snap={};state.apps.forEach(a=>{snap[a.id]=JSON.stringify(Object.assign({},a,{mod:0}))});snapS=JSON.stringify([state.skills,state.goal])}
+function track(){
+  const now=Date.now();state.del=state.del||{};const cur={};
+  state.apps.forEach(a=>{const j=JSON.stringify(Object.assign({},a,{mod:0}));cur[a.id]=j;if(snap[a.id]!==j||!a.mod)a.mod=now;delete state.del[a.id]});
+  Object.keys(snap).forEach(id=>{if(!(id in cur))state.del[id]=now});
+  const sj=JSON.stringify([state.skills,state.goal]);if(sj!==snapS)state.smod=now;
+  snap=cur;snapS=sj;
+}
+function persist(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}}
+function save(){track();persist();scheduleNotifs();scheduleSync()}
 function load(){
-  try{const r=localStorage.getItem(KEY);if(r){const s=JSON.parse(r);if(s&&Array.isArray(s.apps)){state=Object.assign({skills:'',goal:5},s);return}}}catch(e){}
-  state={apps:sampleData(),sample:true,skills:'',goal:5};
+  try{const r=localStorage.getItem(KEY);if(r){const s=JSON.parse(r);if(s&&Array.isArray(s.apps)){state=Object.assign({skills:'',goal:5,del:{},smod:0},s);return}}}catch(e){}
+  state={apps:sampleData(),sample:true,skills:'',goal:5,del:{},smod:0};
 }
 function sampleData(){
   const mk=(company,role,stage,ago,src,mode,prio,extra={})=>({id:uid(),company,role,stage,mode,prio,src,pay:'',link:'',notes:'',
@@ -362,7 +391,12 @@ function renderStats(){
 
 /* Data */
 function renderData(){
-  $('v-data').innerHTML=`<div class="panel prof"><h3>My skills</h3>
+  $('v-data').innerHTML=`<div class="panel" id="syncp"><h3>Sync across devices</h3>
+    <p class="note" style="margin-top:0">Keeps your phone and laptop in step using a private GitHub Gist in your own account. No other server is involved. Create a <a href="https://github.com/settings/tokens/new?scopes=gist&description=HuntBoard" target="_blank" rel="noopener">classic token with only the "gist" permission</a>, paste it here on each device, and press Save &amp; sync. The token is stored only on this device.</p>
+    <input class="tokin" type="password" id="tok" placeholder="GitHub token (gist scope)" autocomplete="off">
+    <div class="acts" style="justify-content:flex-start;margin-top:6px"><button class="btn pri" id="syncGo">Save &amp; sync</button><button class="btn" id="syncNow">Sync now</button><button class="btn dng" id="syncOff">Disconnect</button></div>
+    <div class="syncst" id="syncSt"></div></div>
+  <div class="panel prof"><h3>My skills</h3>
     <p class="note" style="margin-top:0">Comma-separated. Used by "Check skill match" on each application.</p>
     <textarea id="skills" placeholder="e.g. JavaScript, React, Flutter, SQL, Python, Git"></textarea></div>
     <div class="panel"><h3>Export / import</h3>
@@ -373,6 +407,10 @@ function renderData(){
       <span class="sp"></span><button class="btn dng" id="clr">Clear everything</button></div></div>`;
   $('io').value=JSON.stringify(state.apps,null,1);
   $('skills').value=state.skills||'';$('skills').oninput=()=>{state.skills=$('skills').value;save()};
+  $('tok').value=sync.token||'';syncMsg(sync.token?(sync.last?'Last synced '+sync.last:'Connected. Press Sync now.'):'Not connected.');
+  $('syncGo').onclick=()=>{sync.token=$('tok').value.trim();sync.gist='';saveSync();doSync(true)};
+  $('syncNow').onclick=()=>doSync(true);
+  $('syncOff').onclick=()=>{sync={token:'',gist:'',last:''};saveSync();$('tok').value='';syncMsg('Disconnected. Your data stays on this device.')};
   $('exp').onclick=()=>copy(JSON.stringify(state.apps,null,1),'JSON copied');
   $('csv').onclick=()=>{const cols=['company','role','stage','mode','prio','src','pay','applied','follow','interview','contact','link','notes'];
     const c=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
@@ -428,15 +466,108 @@ async function doNotifs(){
 $('clrSample').addEventListener('click',()=>{state.apps=[];state.sample=false;save();renderAll()});
 document.addEventListener('keydown',e=>{if(e.key==='n'&&$('modal').hidden&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();openModal()}});
 
+/* Find jobs */
+function plain(h){try{return new DOMParser().parseFromString(h||'','text/html').body.textContent.replace(/\s+/g,' ').trim()}catch(e){return String(h||'')}}
+function scoreText(text){
+  const t=text.toLowerCase(),mine=(state.skills||'').toLowerCase().split(/[,\n]/).map(x=>x.trim()).filter(Boolean);
+  if(!mine.length)return null;
+  const need=new Set(KW.filter(k=>has(t,k)));mine.forEach(x=>{if(has(t,x))need.add(x)});if(need.has('node.js'))need.delete('node');
+  const list=[...need];if(!list.length)return {pct:0,ok:[],miss:[]};
+  const ok=list.filter(k=>mine.some(x=>x===k||has(x,k)));
+  return {pct:Math.round(100*ok.length/list.length),ok,miss:list.filter(k=>!ok.includes(k))};
+}
+let jobs=[];
+async function searchJobs(){
+  const q=$('jq').value.trim();$('jres').innerHTML='<div class="empty">Searching…</div>';
+  const out=[],fails=[];
+  await Promise.all([
+    (async()=>{const r=await fetch('https://remotive.com/api/remote-jobs?limit=40&search='+encodeURIComponent(q));if(!r.ok)throw 0;const j=await r.json();
+      (j.jobs||[]).forEach(x=>out.push({src:'Remotive',title:x.title,company:x.company_name,loc:x.candidate_required_location||'Remote',pay:x.salary||'',url:x.url,date:(x.publication_date||'').slice(0,10),text:plain(x.description)+' '+(x.tags||[]).join(' ')}))})().catch(()=>fails.push('Remotive')),
+    (async()=>{const r=await fetch('https://www.arbeitnow.com/api/job-board-api');if(!r.ok)throw 0;const j=await r.json();const ws=q.toLowerCase().split(/\s+/).filter(Boolean);
+      (j.data||[]).filter(x=>x.remote).map(x=>({src:'Arbeitnow',title:x.title,company:x.company_name,loc:x.location||'Remote',pay:'',url:x.url,date:x.created_at?new Date(x.created_at*1000).toISOString().slice(0,10):'',text:plain(x.description)+' '+(x.tags||[]).join(' ')}))
+        .filter(x=>ws.every(w=>(x.title+' '+x.text).toLowerCase().includes(w))).slice(0,40).forEach(x=>out.push(x))})().catch(()=>fails.push('Arbeitnow'))
+  ]);
+  out.forEach(j=>{const sc=scoreText(j.title+' '+j.text);j.pct=sc?sc.pct:null;j.miss=sc?sc.miss:[]});
+  out.sort((a,b)=>(b.pct??-1)-(a.pct??-1)||b.date.localeCompare(a.date));
+  jobs=out;renderJobs(fails);
+}
+function renderJobs(fails){
+  let h='';
+  if(fails&&fails.length)h+=`<p class="note">Couldn't reach ${fails.join(' and ')}. This works in the Android app or with a connection; the web preview blocks outside requests.</p>`;
+  if(!jobs.length){$('jres').innerHTML=h+'<div class="empty">No results. Try a broader keyword.</div>';return}
+  if(!(state.skills||'').trim())h+='<p class="note">Add your skills on the Data tab to see match percentages.</p>';
+  h+=jobs.map((j,i)=>`<div class="job"><h4>${esc(j.title)}</h4>
+    <div class="meta">${esc(j.company)} · ${esc(j.loc)} · ${esc(j.date)} · via ${esc(j.src)}${j.pay?' · '+esc(j.pay):''}</div>
+    <div class="row">${j.pct!=null?`<span class="pct">${j.pct}% match</span>`:''}
+      ${j.miss&&j.miss.length?`<span class="note" style="margin:0">Missing: ${j.miss.slice(0,5).map(esc).join(', ')}</span>`:''}</div>
+    <div class="row" style="margin-top:10px"><button class="btn sm" data-save="${i}">Save to board</button>
+      <a class="btn sm" href="${esc(j.url)}" target="_blank" rel="noopener" data-apply="${i}">Open posting &amp; mark applied ↗</a></div></div>`).join('');
+  $('jres').innerHTML=h;
+  $('jres').querySelectorAll('[data-save]').forEach(b=>b.addEventListener('click',()=>addFromJob(jobs[b.dataset.save],'Saved')));
+  $('jres').querySelectorAll('[data-apply]').forEach(b=>b.addEventListener('click',()=>addFromJob(jobs[b.dataset.apply],'Applied')));
+}
+function addFromJob(j,stage){
+  const ex=state.apps.find(a=>a.link===j.url);
+  if(ex){if(stage==='Applied'&&ex.stage==='Saved')moveTo(ex.id,'Applied');else toast('Already on your board');return}
+  if(state.sample){state.apps=[];state.sample=false}
+  state.apps.push({id:uid(),company:j.company,role:j.title,stage,mode:'Remote',prio:'Medium',src:j.src,pay:j.pay,link:j.url,notes:'Found via '+j.src+'.',
+    applied:stage==='Applied'?today():'',follow:stage==='Applied'?shift(5):'',interview:'',contact:'',jd:j.text.slice(0,6000),updated:today(),log:[{s:stage,d:today()}]});
+  save();renderBoard();toast(stage==='Applied'?'Marked as applied. Follow-up set for 5 days.':'Saved to your board');
+}
+$('jgo').addEventListener('click',searchJobs);
+$('jq').addEventListener('keydown',e=>{if(e.key==='Enter')searchJobs()});
+
+/* Sync across devices via a private GitHub Gist */
+const SK='huntboard.sync';
+let sync={token:'',gist:'',last:''};try{sync=Object.assign(sync,JSON.parse(localStorage.getItem(SK)||'{}'))}catch(e){}
+const saveSync=()=>{try{localStorage.setItem(SK,JSON.stringify(sync))}catch(e){}};
+const syncMsg=m=>{const el=$('syncSt');if(el)el.textContent=m};
+function normApp(a){return {id:a.id||uid(),company:String(a.company||''),role:String(a.role||''),stage:STAGES.includes(a.stage)?a.stage:'Saved',mode:a.mode||'Remote',prio:a.prio||'Medium',src:a.src||'Other',pay:a.pay||'',link:a.link||'',notes:a.notes||'',applied:a.applied||'',follow:a.follow||'',interview:a.interview||'',contact:a.contact||'',jd:a.jd||'',updated:a.updated||today(),log:a.log||[],mod:a.mod||0}}
+function mergeRemote(R){
+  const del={};[R.del||{},state.del||{}].forEach(d=>Object.keys(d).forEach(k=>{del[k]=Math.max(del[k]||0,d[k])}));
+  const rm=new Map((R.apps||[]).filter(a=>a&&a.company).map(a=>[a.id,normApp(a)])),lm=new Map(state.apps.map(a=>[a.id,a]));
+  const ids=[...new Set([...lm.keys(),...rm.keys()])],out=[];
+  ids.forEach(id=>{const l=lm.get(id),r=rm.get(id);const w=!r?l:!l?r:((r.mod||0)>(l.mod||0)?r:l);if((del[id]||0)>(w.mod||0))return;out.push(w)});
+  state.apps=out;state.del=del;
+  if((R.smod||0)>(state.smod||0)){state.skills=R.skills||'';state.goal=R.goal||5;state.smod=R.smod}
+}
+let syncing=false,sTimer;
+function scheduleSync(){if(!sync.token)return;clearTimeout(sTimer);sTimer=setTimeout(()=>doSync(false),4000)}
+async function doSync(manual){
+  if(!sync.token){if(manual)toast('Add your GitHub token first');return}
+  if(state.sample){syncMsg('Add or import your own applications first. Sample data is not synced.');return}
+  if(syncing)return;syncing=true;syncMsg('Syncing…');
+  try{
+    const H={Authorization:'Bearer '+sync.token,Accept:'application/vnd.github+json'};
+    if(!sync.gist){
+      const r=await fetch('https://api.github.com/gists?per_page=100',{headers:H});if(!r.ok)throw new Error('GitHub said '+r.status+(r.status===401?' (token rejected)':''));
+      const g=(await r.json()).find(x=>x.description==='HuntBoard sync'&&x.files&&x.files['huntboard.json']);if(g){sync.gist=g.id;saveSync()}
+    }
+    if(sync.gist){
+      const r=await fetch('https://api.github.com/gists/'+sync.gist,{headers:H});if(!r.ok)throw new Error('GitHub said '+r.status);
+      const f=(await r.json()).files['huntboard.json'];let txt=f.content;if(f.truncated)txt=await(await fetch(f.raw_url)).text();
+      mergeRemote(JSON.parse(txt));
+    }
+    const content=JSON.stringify({apps:state.apps,del:state.del,skills:state.skills,goal:state.goal,smod:state.smod||0,at:Date.now()});
+    const r=await fetch('https://api.github.com/gists'+(sync.gist?'/'+sync.gist:''),{method:sync.gist?'PATCH':'POST',headers:Object.assign({'Content-Type':'application/json'},H),
+      body:JSON.stringify(sync.gist?{files:{'huntboard.json':{content}}}:{description:'HuntBoard sync',public:false,files:{'huntboard.json':{content}}})});
+    if(!r.ok)throw new Error('GitHub said '+r.status);
+    if(!sync.gist){sync.gist=(await r.json()).id}
+    sync.last=new Date().toLocaleString();saveSync();buildSnap();persist();renderAll();syncMsg('Synced '+sync.last);
+  }catch(e){syncMsg('Sync failed: '+(e&&e.message?e.message:'network error')+'. Works in the Android app; the web preview blocks outside requests.')}
+  finally{syncing=false}
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&sync.token)doSync(false)});
+
 /* Nav */
 function show(v){
-  ['board','stats','data'].forEach(k=>{$('v-'+k).hidden=k!==v;$('t-'+k).setAttribute('aria-selected',k===v)});
+  ['board','jobs','stats','data'].forEach(k=>{$('v-'+k).hidden=k!==v;$('t-'+k).setAttribute('aria-selected',k===v)});
   if(v==='stats')renderStats();if(v==='data')renderData();
 }
-['board','stats','data'].forEach(k=>$('t-'+k).addEventListener('click',()=>show(k)));
+['board','jobs','stats','data'].forEach(k=>$('t-'+k).addEventListener('click',()=>show(k)));
 ['q','fWork','fPri','fSort'].forEach(i=>$(i).addEventListener('input',renderBoard));
 function renderAll(){renderBoard();if(!$('v-stats').hidden)renderStats();if(!$('v-data').hidden)renderData()}
-load();renderBoard();scheduleNotifs();
+load();buildSnap();renderBoard();scheduleNotifs();if(sync.token)doSync(false);
 </script>
 </body>
 </html>

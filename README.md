@@ -4,6 +4,12 @@ A job application tracker: drag-and-drop kanban board, interview dates, follow-u
 
 Built as a single-file web app (`www/index.html`) and wrapped as an Android app with [Capacitor](https://capacitorjs.com).
 
+## Find jobs
+The **Find jobs** tab searches remote listings from Remotive and Arbeitnow and ranks them by match with your skills. "Save to board" adds a role; "Open posting & mark applied" opens the listing and tracks it as applied with a 5-day follow-up. It never submits applications for you. Listings link back to their source.
+
+## Sync across devices
+Data tab -> Sync. Uses a private Gist in your own GitHub account (classic token with only the `gist` scope). Paste the same token on each device. Edits and deletions merge by last change.
+
 ## Get the APK
 1. Push this repo to GitHub (branch `main`).
 2. Open the **Actions** tab, wait for **Build Android APK** to finish (about 5 minutes).
