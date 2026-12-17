@@ -1,6 +1,6 @@
 # HuntBoard
 
-A job application tracker: drag-and-drop kanban board, follow-up reminders, and funnel analytics (interview rate, best source, stalled applications). Data stays on your device; export/import as JSON or CSV.
+A job application tracker: drag-and-drop kanban board, interview dates, follow-up reminders (phone notifications in the Android app), a job-description skill matcher, a weekly application goal, and funnel analytics (interview rate, best source, stalled applications). Data stays on your device; export/import as JSON or CSV.
 
 Built as a single-file web app (`www/index.html`) and wrapped as an Android app with [Capacitor](https://capacitorjs.com).
 

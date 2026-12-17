@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HuntBoard – Job Application Tracker</title>
-<meta name="claude:search" content="A job application tracker with a drag-and-drop kanban board, follow-up reminders and search-funnel analytics. Add roles, move them through Saved, Applied, Interview, Offer and Rejected, and see response rates and stalled applications. Similar to Huntr or Teal. Data stays in the browser, with JSON export and import.">
+<meta name="claude:search" content="A job application tracker with a drag-and-drop kanban board, interview dates, follow-up reminders, a job-description skill matcher and search-funnel analytics. Add roles, move them through Saved, Applied, Interview, Offer and Rejected, and see response rates and stalled applications. Similar to Huntr or Teal. Data stays in the browser, with JSON export and import.">
 <style>
 :root{--bg:#f6f5f1;--card:#fff;--ink:#1c1b19;--mute:#6c6a64;--line:#e3e0d8;--acc:#0f766e;--acc2:#115e59;--warn:#b45309;--bad:#b91c1c;--ok:#15803d;--shadow:0 1px 2px rgba(0,0,0,.06)}
 @media(prefers-color-scheme:dark){:root{--bg:#141412;--card:#1e1e1b;--ink:#efede6;--mute:#9b988f;--line:#33322d;--acc:#2dd4bf;--acc2:#5eead4;--warn:#fbbf24;--bad:#f87171;--ok:#4ade80;--shadow:none}}
@@ -56,7 +56,8 @@ main{padding:20px;max-width:1500px;margin:0 auto}
       <input type="search" id="q" placeholder="Search company, role, notes…" aria-label="Search">
       <select id="fWork" aria-label="Work mode"><option value="">All work modes</option><option>Remote</option><option>Hybrid</option><option>On-site</option></select>
       <select id="fPri" aria-label="Priority"><option value="">Any priority</option><option>High</option><option>Medium</option><option>Low</option></select>
-      <span id="sampleNote" style="color:var(--mute);font-size:13px"></span>
+      <select id="fSort" aria-label="Sort"><option value="">Sort: manual</option><option value="follow">Follow-up soonest</option><option value="prio">Priority first</option><option value="new">Newest first</option></select>
+      <span id="sampleNote" style="color:var(--mute);font-size:13px"></span><button class="btn sm" id="clrSample" hidden>Clear sample data</button>
     </div>
     <div class="board" id="board"></div>
   </section>
@@ -124,6 +125,19 @@ textarea.io{width:100%;min-height:160px;font:12px/1.4 ui-monospace,monospace;pad
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 16px;border-radius:8px;font-size:14px;z-index:30}
 </style>
 
+<style>
+.upc{border-left-color:var(--acc)!important}
+.upc .when{color:var(--acc);font-weight:600}
+.match{grid-column:1/-1;font-size:13px}
+.match .chip{margin:2px 4px 2px 0}
+.chip.ok{color:var(--ok);border-color:var(--ok)}
+.chip.miss{color:var(--bad);border-color:var(--bad)}
+.bigbar{background:var(--line);border-radius:8px;height:14px;overflow:hidden;margin:8px 0}
+.bigbar>div{background:var(--acc);height:100%}
+.toast button{margin-left:12px;border:0;background:none;color:var(--acc);font-weight:700;cursor:pointer}
+.toast{display:flex;align-items:center}
+.prof textarea{width:100%;min-height:70px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+</style>
 <div class="modal" id="modal" hidden>
   <form class="sheet" id="form">
     <h2 id="mTitle">Add application</h2>
@@ -138,7 +152,12 @@ textarea.io{width:100%;min-height:160px;font:12px/1.4 ui-monospace,monospace;pad
       <label>Follow up on<input type="date" id="fFollow"></label>
       <label>Pay / stipend<input id="fPay" placeholder="e.g. ₹25k/month"></label>
       <label>Job link<input id="fLink" type="url" placeholder="https://"></label>
-      <label class="w">Notes<textarea id="fNotes" placeholder="Contact, referral, interview prep, tech stack…"></textarea></label>
+      <label>Interview date &amp; time<input type="datetime-local" id="fInt"></label>
+      <label>Contact<input id="fContact" placeholder="Recruiter name / email"></label>
+      <label class="w">Notes<textarea id="fNotes" placeholder="Referral, interview prep, tech stack…"></textarea></label>
+      <label class="w">Job description (paste it to check your skill match)<textarea id="fJD"></textarea></label>
+      <div class="w"><button type="button" class="btn sm" id="matchBtn">Check skill match</button></div>
+      <div class="match" id="match"></div>
     </div>
     <div class="hist" id="hist"></div>
     <div class="acts">
@@ -154,7 +173,7 @@ textarea.io{width:100%;min-height:160px;font:12px/1.4 ui-monospace,monospace;pad
 const STAGES=['Saved','Applied','Interview','Offer','Rejected'];
 const KEY='huntboard.v1';
 const DAY=864e5;
-let state={apps:[],sample:false};
+let state={apps:[],sample:false,skills:'',goal:5};
 let editId=null,dragId=null;
 const $=id=>document.getElementById(id);
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
@@ -164,16 +183,16 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 function shift(n){const d=new Date();d.setDate(d.getDate()+n);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 
-function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}scheduleNotifs()}
 function load(){
-  try{const r=localStorage.getItem(KEY);if(r){const s=JSON.parse(r);if(s&&Array.isArray(s.apps)){state=s;return}}}catch(e){}
-  state={apps:sampleData(),sample:true};
+  try{const r=localStorage.getItem(KEY);if(r){const s=JSON.parse(r);if(s&&Array.isArray(s.apps)){state=Object.assign({skills:'',goal:5},s);return}}}catch(e){}
+  state={apps:sampleData(),sample:true,skills:'',goal:5};
 }
 function sampleData(){
   const mk=(company,role,stage,ago,src,mode,prio,extra={})=>({id:uid(),company,role,stage,mode,prio,src,pay:'',link:'',notes:'',
     applied:stage==='Saved'?'':shift(-ago),follow:'',updated:shift(-Math.max(0,ago-1)),log:[{s:stage,d:shift(-ago)}],...extra});
   return [
-    mk('Acme Analytics','Junior Data Analyst','Interview',12,'LinkedIn','Remote','High',{notes:'Round 1 done (SQL). Round 2: case study.',follow:shift(1),updated:shift(-2)}),
+    mk('Acme Analytics','Junior Data Analyst','Interview',12,'LinkedIn','Remote','High',{notes:'Round 1 done (SQL). Round 2: case study.',follow:shift(1),updated:shift(-2),interview:shift(2)+'T15:00',contact:'Priya (recruiter)'}),
     mk('Northwind Labs','Frontend Intern (React)','Applied',9,'Wellfound','Remote','High',{follow:shift(-1)}),
     mk('Pixel & Co','Web Developer Trainee','Applied',20,'Internshala','Hybrid','Medium',{updated:shift(-20)}),
     mk('Orbit Apps','Flutter Developer Intern','Saved',0,'Company site','Remote','Medium',{notes:'Deadline Friday. Tailor resume.'}),
@@ -189,9 +208,17 @@ function filtered(){
 }
 function isStale(a){return (a.stage==='Applied'||a.stage==='Interview')&&daysAgo(a.updated||a.applied)>=14}
 
+function sortApps(l){
+  const m=$('fSort').value,P={High:0,Medium:1,Low:2};
+  if(m==='follow')return l.slice().sort((a,b)=>(a.follow||'9999').localeCompare(b.follow||'9999'));
+  if(m==='prio')return l.slice().sort((a,b)=>P[a.prio]-P[b.prio]);
+  if(m==='new')return l.slice().reverse();
+  return l;
+}
+function fmtWhen(iso){const d=new Date(iso);return d.toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short'})+', '+d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})}
 function renderBoard(){
-  const list=filtered();
-  $('sampleNote').textContent=state.sample?'Sample data shown. It is replaced when you add your first real application.':'';
+  const list=sortApps(filtered());
+  $('clrSample').hidden=!state.sample;$('sampleNote').textContent=state.sample?'Sample data shown. It is replaced when you add your first real application.':'';
   $('board').innerHTML=STAGES.map(s=>{
     const items=list.filter(a=>a.stage===s);
     return `<div class="col" data-stage="${s}"><h2>${s}<span class="n">${items.length}</span></h2>`+
@@ -218,6 +245,7 @@ function cardHtml(a){
     <div class="chips"><span class="chip ${esc(a.mode)}">${esc(a.mode)}</span>${a.prio==='High'?'<span class="chip High">High</span>':''}
     ${a.pay?`<span class="chip">${esc(a.pay)}</span>`:''}
     ${late?`<span class="chip late">Follow up ${fd>0?fd+'d overdue':'today'}</span>`:(a.follow&&a.stage!=='Rejected'?`<span class="chip">Follow up ${esc(a.follow)}</span>`:'')}
+    ${a.interview&&new Date(a.interview)>=new Date(Date.now()-36e5)?`<span class="chip Remote">Interview ${esc(fmtWhen(a.interview))}</span>`:''}
     ${isStale(a)?'<span class="chip stale">Quiet 14d+</span>':''}</div>
     <div class="mv"><select aria-label="Move to stage">${STAGES.map(s=>`<option ${s===a.stage?'selected':''}>${s}</option>`).join('')}</select></div></div>`;
 }
@@ -225,10 +253,15 @@ function renderReminders(){
   const t=today();
   const due=state.apps.filter(a=>a.follow&&a.follow<=t&&a.stage!=='Rejected'&&a.stage!=='Offer');
   const stale=state.apps.filter(a=>isStale(a)&&!due.includes(a));
-  if(!due.length&&!stale.length){$('reminders').innerHTML='';return}
-  $('reminders').innerHTML=`<div class="remind"><h3>Needs attention</h3>`+
+  const now=Date.now();
+  const upc=state.apps.filter(a=>a.interview&&new Date(a.interview)-now>-36e5&&new Date(a.interview)-now<7*DAY&&a.stage!=='Rejected')
+    .sort((a,b)=>a.interview.localeCompare(b.interview));
+  let h='';
+  if(upc.length)h+=`<div class="remind upc"><h3>Upcoming interviews</h3>`+upc.map(a=>`<button data-id="${a.id}"><span class="when">${esc(fmtWhen(a.interview))}</span> – ${esc(a.company)}, ${esc(a.role)}</button>`).join('')+'</div>';
+  if(due.length||stale.length)h+=`<div class="remind"><h3>Needs attention</h3>`+
     due.map(a=>`<button data-id="${a.id}"><span class="due">Follow up</span> – ${esc(a.company)}, ${esc(a.role)}</button>`).join('')+
     stale.map(a=>`<button data-id="${a.id}">Quiet for 2+ weeks – ${esc(a.company)} (nudge or archive)</button>`).join('')+'</div>';
+  $('reminders').innerHTML=h;
   $('reminders').querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>openModal(b.dataset.id)));
 }
 function moveTo(id,stage){
@@ -246,7 +279,7 @@ function openModal(id){
   $('fCo').value=a?.company||'';$('fRole').value=a?.role||'';$('fMode').value=a?.mode||'Remote';
   $('fPrio').value=a?.prio||'Medium';$('fStage').value=a?.stage||'Saved';$('fSrc').value=a?.src||'LinkedIn';
   $('fApplied').value=a?.applied||'';$('fFollow').value=a?.follow||'';$('fPay').value=a?.pay||'';
-  $('fLink').value=a?.link||'';$('fNotes').value=a?.notes||'';
+  $('fLink').value=a?.link||'';$('fNotes').value=a?.notes||'';$('fInt').value=a?.interview||'';$('fContact').value=a?.contact||'';$('fJD').value=a?.jd||'';$('match').innerHTML='';
   $('delBtn').style.display=a?'':'none';
   $('hist').innerHTML=a&&a.link?`<a href="${esc(a.link)}" target="_blank" rel="noopener">Open job posting ↗</a><br>`:'';
   if(a?.log?.length)$('hist').innerHTML+='History: '+a.log.map(l=>`${esc(l.s)} (${esc(l.d)})`).join(' → ');
@@ -257,7 +290,7 @@ $('form').addEventListener('submit',e=>{
   e.preventDefault();
   const data={company:$('fCo').value.trim(),role:$('fRole').value.trim(),mode:$('fMode').value,prio:$('fPrio').value,
     stage:$('fStage').value,src:$('fSrc').value,applied:$('fApplied').value,follow:$('fFollow').value,pay:$('fPay').value.trim(),
-    link:$('fLink').value.trim(),notes:$('fNotes').value};
+    link:$('fLink').value.trim(),notes:$('fNotes').value,interview:$('fInt').value,contact:$('fContact').value.trim(),jd:$('fJD').value};
   if(!data.company||!data.role)return;
   if(editId){
     const a=state.apps.find(x=>x.id===editId);
@@ -275,11 +308,12 @@ $('cancelBtn').addEventListener('click',closeModal);
 $('modal').addEventListener('mousedown',e=>{if(e.target===$('modal'))closeModal()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('modal').hidden)closeModal()});
 $('delBtn').addEventListener('click',()=>{
-  if($('delBtn').dataset.arm!==editId){$('delBtn').dataset.arm=editId;$('delBtn').textContent='Click again to delete';return}
-  state.apps=state.apps.filter(x=>x.id!==editId);$('delBtn').dataset.arm='';$('delBtn').textContent='Delete';
+  const idx=state.apps.findIndex(x=>x.id===editId);if(idx<0)return;
+  const gone=state.apps.splice(idx,1)[0];
   save();closeModal();renderAll();
+  toast('Deleted '+gone.company,{label:'Undo',fn:()=>{state.apps.splice(Math.min(idx,state.apps.length),0,gone);save();renderAll()}});
 });
-$('addBtn').addEventListener('click',()=>{$('delBtn').textContent='Delete';openModal()});
+$('addBtn').addEventListener('click',()=>openModal());
 
 /* Insights */
 function renderStats(){
@@ -308,6 +342,10 @@ function renderStats(){
     <div class="kpi"><div class="v">${pct(nOff,nInt)}</div><div class="l">Offer rate (of interviews)</div></div>
     <div class="kpi"><div class="v">${pct(remote,A.length)}</div><div class="l">Remote roles</div></div>
   </div>
+  <div class="panel"><h3>Weekly goal</h3>
+    <div>${weeks[7].n} of <input type="number" id="goalIn" min="1" max="99" value="${state.goal||5}" style="width:60px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg)"> applications this week</div>
+    <div class="bigbar"><div style="width:${Math.min(100,100*weeks[7].n/(state.goal||5))}%"></div></div>
+    <div class="note">${weeks[7].n>=(state.goal||5)?'Goal hit. Spend the rest of the week on follow-ups and prep.':(state.goal||5)-weeks[7].n+' to go.'}</div></div>
   <div class="two">
     <div class="panel"><h3>Funnel</h3>${funnel.map(([n,v])=>`<div class="fr"><span class="nm">${n}</span><div class="tr"><div class="fl" style="width:${100*v/max}%"></div></div><span class="ct">${v}</span></div>`).join('')}
       <div class="note">${nRej} rejected. Counts include roles that passed through a stage before moving on.</div></div>
@@ -319,31 +357,76 @@ function renderStats(){
       <div class="note">Small samples mislead. Treat rates as hints until you have 10+ per source.</div></div>
     <div class="panel"><h3>Gone quiet (14+ days)</h3>${stale.length?stale.map(a=>`<div class="fr">${esc(a.company)} – ${esc(a.role)} <span style="color:var(--mute)">(${daysAgo(a.updated||a.applied)}d)</span></div>`).join(''):'<div class="empty">Nothing stalled. Nice.</div>'}</div>
   </div>`;
+  $('goalIn').onchange=()=>{state.goal=Math.max(1,parseInt($('goalIn').value)||5);save();renderStats()};
 }
 
 /* Data */
 function renderData(){
-  $('v-data').innerHTML=`<div class="panel"><h3>Export / import</h3>
+  $('v-data').innerHTML=`<div class="panel prof"><h3>My skills</h3>
+    <p class="note" style="margin-top:0">Comma-separated. Used by "Check skill match" on each application.</p>
+    <textarea id="skills" placeholder="e.g. JavaScript, React, Flutter, SQL, Python, Git"></textarea></div>
+    <div class="panel"><h3>Export / import</h3>
     <p class="note" style="margin-top:0">Your data lives only in this browser. Copy the JSON below to back it up, or paste a backup and press Import.</p>
     <textarea class="io" id="io" spellcheck="false"></textarea>
     <div class="acts" style="justify-content:flex-start">
       <button class="btn" id="exp">Copy JSON</button><button class="btn" id="csv">Copy as CSV</button><button class="btn pri" id="imp">Import from box</button>
       <span class="sp"></span><button class="btn dng" id="clr">Clear everything</button></div></div>`;
   $('io').value=JSON.stringify(state.apps,null,1);
+  $('skills').value=state.skills||'';$('skills').oninput=()=>{state.skills=$('skills').value;save()};
   $('exp').onclick=()=>copy(JSON.stringify(state.apps,null,1),'JSON copied');
-  $('csv').onclick=()=>{const cols=['company','role','stage','mode','prio','src','pay','applied','follow','link','notes'];
+  $('csv').onclick=()=>{const cols=['company','role','stage','mode','prio','src','pay','applied','follow','interview','contact','link','notes'];
     const c=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
     copy([cols.join(',')].concat(state.apps.map(a=>cols.map(k=>c(a[k])).join(','))).join('\n'),'CSV copied')};
   $('imp').onclick=()=>{try{const arr=JSON.parse($('io').value);if(!Array.isArray(arr))throw 0;
     state.apps=arr.filter(a=>a&&a.company).map(a=>({id:a.id||uid(),company:String(a.company),role:String(a.role||''),stage:STAGES.includes(a.stage)?a.stage:'Saved',
-      mode:a.mode||'Remote',prio:a.prio||'Medium',src:a.src||'Other',pay:a.pay||'',link:a.link||'',notes:a.notes||'',applied:a.applied||'',follow:a.follow||'',updated:a.updated||today(),log:a.log||[]}));
+      mode:a.mode||'Remote',prio:a.prio||'Medium',src:a.src||'Other',pay:a.pay||'',link:a.link||'',notes:a.notes||'',applied:a.applied||'',follow:a.follow||'',interview:a.interview||'',contact:a.contact||'',jd:a.jd||'',updated:a.updated||today(),log:a.log||[]}));
     state.sample=false;save();renderAll();toast('Imported '+state.apps.length+' applications')}catch(e){toast('That is not valid backup JSON')}};
   let armed=false;
   $('clr').onclick=()=>{if(!armed){armed=true;$('clr').textContent='Click again to erase all';return}
-    state={apps:[],sample:false};save();renderAll();toast('Cleared')};
+    state.apps=[];state.sample=false;save();renderAll();toast('Cleared')};
 }
 function copy(t,msg){try{navigator.clipboard.writeText(t).then(()=>toast(msg),()=>toast('Select the text and copy manually'))}catch(e){toast('Select the text and copy manually')}}
-function toast(m){const d=document.createElement('div');d.className='toast';d.textContent=m;document.body.appendChild(d);setTimeout(()=>d.remove(),2200)}
+function toast(m,act){const d=document.createElement('div');d.className='toast';const sp=document.createElement('span');sp.textContent=m;d.appendChild(sp);
+  if(act){const b=document.createElement('button');b.textContent=act.label;b.onclick=()=>{act.fn();d.remove()};d.appendChild(b)}
+  document.body.appendChild(d);setTimeout(()=>d.remove(),act?6000:2200)}
+
+/* Skill matcher */
+const KW=['javascript','typescript','react','react native','node.js','node','express','python','django','flask','sql','mysql','postgresql','mongodb','firebase','flutter','dart','kotlin','java','c++','html','css','tailwind','git','github','docker','aws','azure','rest','api','graphql','figma','excel','power bi','tableau','pandas','numpy','machine learning','data analysis','statistics','next.js','vue','angular','android','ios','swift','linux','agile','testing','ci/cd','data visualization','etl','php','laravel','wordpress'];
+const has=(t,k)=>new RegExp('(^|[^a-z0-9+#.])'+k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'($|[^a-z0-9+#])').test(t);
+function runMatch(){
+  const jd=$('fJD').value.toLowerCase(),mine=(state.skills||'').toLowerCase().split(/[,\n]/).map(x=>x.trim()).filter(Boolean);
+  if(!jd.trim()){$('match').textContent='Paste the job description first.';return}
+  if(!mine.length){$('match').textContent='Add your skills on the Data tab first, then check again.';return}
+  const need=new Set(KW.filter(k=>has(jd,k)));mine.forEach(x=>{if(has(jd,x))need.add(x)});if(need.has('node.js'))need.delete('node');
+  const list=[...need];if(!list.length){$('match').textContent='No known skill keywords found in that text.';return}
+  const ok=list.filter(k=>mine.some(x=>x===k||has(x,k))),miss=list.filter(k=>!ok.includes(k));
+  const pct=Math.round(100*ok.length/list.length);
+  $('match').innerHTML=`<b>${pct}% match</b> (${ok.length} of ${list.length} keywords)<div class="bigbar"><div style="width:${pct}%"></div></div>`+
+    ok.map(k=>`<span class="chip ok">${esc(k)}</span>`).join('')+miss.map(k=>`<span class="chip miss">${esc(k)}</span>`).join('')+
+    (miss.length?'<div class="note">Red = in the posting but not in your skills. Mention any you do have in your resume.</div>':'');
+}
+$('matchBtn').addEventListener('click',runMatch);
+
+/* Phone notifications (only active inside the Android app) */
+let nTimer;
+function scheduleNotifs(){clearTimeout(nTimer);nTimer=setTimeout(doNotifs,700)}
+async function doNotifs(){
+  const LN=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.LocalNotifications;if(!LN)return;
+  try{
+    let p=await LN.checkPermissions();
+    if(p.display==='prompt'||p.display==='prompt-with-rationale')p=await LN.requestPermissions();
+    if(p.display!=='granted')return;
+    const pend=await LN.getPending();if(pend.notifications.length)await LN.cancel({notifications:pend.notifications});
+    const now=Date.now(),out=[];let id=1;
+    state.apps.forEach(a=>{
+      if(a.follow&&a.stage!=='Rejected'&&a.stage!=='Offer'){const t=new Date(a.follow+'T09:00:00').getTime();if(t>now)out.push({id:id++,title:'Follow up: '+a.company,body:a.role,schedule:{at:new Date(t),allowWhileIdle:true}})}
+      if(a.interview&&a.stage!=='Rejected'){const t=new Date(a.interview).getTime()-36e5;if(t>now)out.push({id:id++,title:'Interview in 1 hour: '+a.company,body:a.role,schedule:{at:new Date(t),allowWhileIdle:true}})}
+    });
+    if(out.length)await LN.schedule({notifications:out});
+  }catch(e){}
+}
+$('clrSample').addEventListener('click',()=>{state.apps=[];state.sample=false;save();renderAll()});
+document.addEventListener('keydown',e=>{if(e.key==='n'&&$('modal').hidden&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();openModal()}});
 
 /* Nav */
 function show(v){
@@ -351,9 +434,9 @@ function show(v){
   if(v==='stats')renderStats();if(v==='data')renderData();
 }
 ['board','stats','data'].forEach(k=>$('t-'+k).addEventListener('click',()=>show(k)));
-['q','fWork','fPri'].forEach(i=>$(i).addEventListener('input',renderBoard));
+['q','fWork','fPri','fSort'].forEach(i=>$(i).addEventListener('input',renderBoard));
 function renderAll(){renderBoard();if(!$('v-stats').hidden)renderStats();if(!$('v-data').hidden)renderData()}
-load();renderBoard();
+load();renderBoard();scheduleNotifs();
 </script>
 </body>
 </html>
