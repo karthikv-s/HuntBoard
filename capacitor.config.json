@@ -1,0 +1,6 @@
+{
+  "appId": "com.karthikv.huntboard",
+  "appName": "HuntBoard",
+  "webDir": "www",
+  "android": { "allowMixedContent": false }
+}

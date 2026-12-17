@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HuntBoard – Job Application Tracker</title>
+<meta name="claude:search" content="A job application tracker with a drag-and-drop kanban board, follow-up reminders and search-funnel analytics. Add roles, move them through Saved, Applied, Interview, Offer and Rejected, and see response rates and stalled applications. Similar to Huntr or Teal. Data stays in the browser, with JSON export and import.">
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--ink:#1c1b19;--mute:#6c6a64;--line:#e3e0d8;--acc:#0f766e;--acc2:#115e59;--warn:#b45309;--bad:#b91c1c;--ok:#15803d;--shadow:0 1px 2px rgba(0,0,0,.06)}
+@media(prefers-color-scheme:dark){:root{--bg:#141412;--card:#1e1e1b;--ink:#efede6;--mute:#9b988f;--line:#33322d;--acc:#2dd4bf;--acc2:#5eead4;--warn:#fbbf24;--bad:#f87171;--ok:#4ade80;--shadow:none}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:16px 20px;border-bottom:1px solid var(--line);background:var(--card);position:sticky;top:0;z-index:5}
+.logo{font-weight:700;font-size:20px;letter-spacing:-.02em}.logo b{color:var(--acc)}
+.tabs{display:flex;gap:4px;margin-left:12px}
+.tab{border:0;background:none;padding:8px 14px;border-radius:8px;cursor:pointer;color:var(--mute);font-weight:600}
+.tab[aria-selected=true]{background:var(--acc);color:#fff}
+@media(prefers-color-scheme:dark){.tab[aria-selected=true]{color:#042f2e}}
+.sp{flex:1}
+.btn{border:1px solid var(--line);background:var(--card);padding:8px 14px;border-radius:8px;cursor:pointer;font-weight:600}
+.btn:hover{border-color:var(--acc)}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+@media(prefers-color-scheme:dark){.btn.pri{color:#042f2e}}
+.btn.dng{color:var(--bad)}
+.btn.sm{padding:4px 10px;font-size:13px}
+main{padding:20px;max-width:1500px;margin:0 auto}
+.bar{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:16px;align-items:center}
+.bar input,.bar select{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+.bar input[type=search]{min-width:220px;flex:1;max-width:340px}
+.remind{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:10px;padding:10px 14px;margin-bottom:16px;box-shadow:var(--shadow)}
+.remind h3{margin:0 0 6px;font-size:14px}
+.remind button{border:0;background:none;padding:2px 0;cursor:pointer;text-align:left;display:block;color:var(--ink)}
+.remind button:hover{text-decoration:underline}
+.remind .due{color:var(--warn);font-weight:600}
+</style>
+<header>
+  <div class="logo">Hunt<b>Board</b></div>
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" id="t-board" aria-selected="true">Board</button>
+    <button class="tab" role="tab" id="t-stats" aria-selected="false">Insights</button>
+    <button class="tab" role="tab" id="t-data" aria-selected="false">Data</button>
+  </div>
+  <div class="sp"></div>
+  <button class="btn pri" id="addBtn">+ Add application</button>
+</header>
+<main>
+  <section id="v-board">
+    <div id="reminders"></div>
+    <div class="bar">
+      <input type="search" id="q" placeholder="Search company, role, notes…" aria-label="Search">
+      <select id="fWork" aria-label="Work mode"><option value="">All work modes</option><option>Remote</option><option>Hybrid</option><option>On-site</option></select>
+      <select id="fPri" aria-label="Priority"><option value="">Any priority</option><option>High</option><option>Medium</option><option>Low</option></select>
+      <span id="sampleNote" style="color:var(--mute);font-size:13px"></span>
+    </div>
+    <div class="board" id="board"></div>
+  </section>
+  <section id="v-stats" hidden></section>
+  <section id="v-data" hidden></section>
+</main>
+
+<style>
+.board{display:grid;grid-template-columns:repeat(5,minmax(230px,1fr));gap:12px;overflow-x:auto;padding-bottom:10px}
+.col{background:color-mix(in srgb,var(--line) 35%,transparent);border-radius:12px;padding:10px;min-height:200px;min-width:0}
+.col.over{outline:2px dashed var(--acc)}
+.col h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;margin:2px 4px 10px;display:flex;justify-content:space-between;color:var(--mute)}
+.col h2 span.n{background:var(--card);border-radius:20px;padding:0 8px;color:var(--ink)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;cursor:grab;box-shadow:var(--shadow)}
+.card:hover{border-color:var(--acc)}
+.card.drag{opacity:.4}
+.card .co{font-weight:700}
+.card .ro{color:var(--mute);font-size:14px}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.chip{font-size:11px;padding:1px 8px;border-radius:20px;border:1px solid var(--line);color:var(--mute)}
+.chip.Remote{color:var(--acc);border-color:var(--acc)}
+.chip.High{color:var(--bad);border-color:var(--bad)}
+.chip.late{color:var(--warn);border-color:var(--warn);font-weight:600}
+.chip.stale{color:var(--mute);background:var(--line)}
+.mv{display:none;margin-top:6px}
+@media(hover:none){.mv{display:block}}
+.mv select{width:100%;padding:4px;border:1px solid var(--line);border-radius:6px;background:var(--card)}
+.empty{color:var(--mute);font-size:13px;text-align:center;padding:16px 0}
+@media(max-width:700px){.board{grid-template-columns:repeat(5,80vw)}}
+</style>
+
+<style>
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:16px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.kpi .v{font-size:28px;font-weight:700;letter-spacing:-.02em}
+.kpi .l{color:var(--mute);font-size:13px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+.panel h3{margin:0 0 12px;font-size:15px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
+.fr{display:flex;align-items:center;gap:10px;margin:6px 0;font-size:14px}
+.fr .nm{width:90px;color:var(--mute)}
+.fr .tr{flex:1;background:var(--line);border-radius:6px;height:22px;overflow:hidden}
+.fr .fl{background:var(--acc);height:100%;border-radius:6px;min-width:2px}
+.fr .ct{width:90px;text-align:right}
+.note{color:var(--mute);font-size:13px;margin-top:8px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+th{color:var(--mute);font-weight:600}
+textarea.io{width:100%;min-height:160px;font:12px/1.4 ui-monospace,monospace;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+</style>
+
+<style>
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:flex-start;justify-content:center;padding:30px 12px;overflow:auto;z-index:20}
+.modal[hidden]{display:none}
+.sheet{background:var(--card);border-radius:14px;padding:20px;width:100%;max-width:560px;border:1px solid var(--line)}
+.sheet h2{margin:0 0 14px;font-size:18px}
+.f{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.f label{display:flex;flex-direction:column;font-size:12px;color:var(--mute);gap:3px}
+.f label.w{grid-column:1/-1}
+.f input,.f select,.f textarea{padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:14px;color:var(--ink)}
+.f textarea{min-height:80px;resize:vertical}
+.acts{display:flex;gap:8px;margin-top:16px;justify-content:flex-end}
+.acts .sp{flex:1}
+.hist{font-size:12px;color:var(--mute);margin-top:12px}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 16px;border-radius:8px;font-size:14px;z-index:30}
+</style>
+
+<div class="modal" id="modal" hidden>
+  <form class="sheet" id="form">
+    <h2 id="mTitle">Add application</h2>
+    <div class="f">
+      <label>Company *<input id="fCo" required></label>
+      <label>Role *<input id="fRole" required></label>
+      <label>Work mode<select id="fMode"><option>Remote</option><option>Hybrid</option><option>On-site</option></select></label>
+      <label>Priority<select id="fPrio"><option>Medium</option><option>High</option><option>Low</option></select></label>
+      <label>Stage<select id="fStage"></select></label>
+      <label>Source<select id="fSrc"><option>LinkedIn</option><option>Company site</option><option>Referral</option><option>Naukri</option><option>Wellfound</option><option>Internshala</option><option>Other</option></select></label>
+      <label>Date applied<input type="date" id="fApplied"></label>
+      <label>Follow up on<input type="date" id="fFollow"></label>
+      <label>Pay / stipend<input id="fPay" placeholder="e.g. ₹25k/month"></label>
+      <label>Job link<input id="fLink" type="url" placeholder="https://"></label>
+      <label class="w">Notes<textarea id="fNotes" placeholder="Contact, referral, interview prep, tech stack…"></textarea></label>
+    </div>
+    <div class="hist" id="hist"></div>
+    <div class="acts">
+      <button type="button" class="btn dng" id="delBtn">Delete</button>
+      <span class="sp"></span>
+      <button type="button" class="btn" id="cancelBtn">Cancel</button>
+      <button type="submit" class="btn pri">Save</button>
+    </div>
+  </form>
+</div>
+
+<script>
+const STAGES=['Saved','Applied','Interview','Offer','Rejected'];
+const KEY='huntboard.v1';
+const DAY=864e5;
+let state={apps:[],sample:false};
+let editId=null,dragId=null;
+const $=id=>document.getElementById(id);
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const dOf=s=>s?new Date(s+'T00:00:00'):null;
+const daysAgo=s=>s?Math.floor((dOf(today())-dOf(s))/DAY):null;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+function shift(n){const d=new Date();d.setDate(d.getDate()+n);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+
+function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}}
+function load(){
+  try{const r=localStorage.getItem(KEY);if(r){const s=JSON.parse(r);if(s&&Array.isArray(s.apps)){state=s;return}}}catch(e){}
+  state={apps:sampleData(),sample:true};
+}
+function sampleData(){
+  const mk=(company,role,stage,ago,src,mode,prio,extra={})=>({id:uid(),company,role,stage,mode,prio,src,pay:'',link:'',notes:'',
+    applied:stage==='Saved'?'':shift(-ago),follow:'',updated:shift(-Math.max(0,ago-1)),log:[{s:stage,d:shift(-ago)}],...extra});
+  return [
+    mk('Acme Analytics','Junior Data Analyst','Interview',12,'LinkedIn','Remote','High',{notes:'Round 1 done (SQL). Round 2: case study.',follow:shift(1),updated:shift(-2)}),
+    mk('Northwind Labs','Frontend Intern (React)','Applied',9,'Wellfound','Remote','High',{follow:shift(-1)}),
+    mk('Pixel & Co','Web Developer Trainee','Applied',20,'Internshala','Hybrid','Medium',{updated:shift(-20)}),
+    mk('Orbit Apps','Flutter Developer Intern','Saved',0,'Company site','Remote','Medium',{notes:'Deadline Friday. Tailor resume.'}),
+    mk('DataBloom','Data Analytics Intern','Offer',25,'Referral','Remote','High',{pay:'₹20k/month',updated:shift(-3)}),
+    mk('Stackly','Junior Full-Stack Dev','Rejected',18,'LinkedIn','Remote','Low',{updated:shift(-10)}),
+    mk('Cloudmint','React Native Intern','Applied',5,'Naukri','Remote','Medium')
+  ];
+}
+
+function filtered(){
+  const q=$('q').value.trim().toLowerCase(),m=$('fWork').value,p=$('fPri').value;
+  return state.apps.filter(a=>(!m||a.mode===m)&&(!p||a.prio===p)&&(!q||[a.company,a.role,a.notes,a.src].join(' ').toLowerCase().includes(q)));
+}
+function isStale(a){return (a.stage==='Applied'||a.stage==='Interview')&&daysAgo(a.updated||a.applied)>=14}
+
+function renderBoard(){
+  const list=filtered();
+  $('sampleNote').textContent=state.sample?'Sample data shown. It is replaced when you add your first real application.':'';
+  $('board').innerHTML=STAGES.map(s=>{
+    const items=list.filter(a=>a.stage===s);
+    return `<div class="col" data-stage="${s}"><h2>${s}<span class="n">${items.length}</span></h2>`+
+      (items.map(cardHtml).join('')||'<div class="empty">Drop a card here</div>')+'</div>';
+  }).join('');
+  document.querySelectorAll('.card').forEach(c=>{
+    c.addEventListener('click',e=>{if(e.target.tagName==='SELECT'||e.target.tagName==='A')return;openModal(c.dataset.id)});
+    c.addEventListener('dragstart',e=>{dragId=c.dataset.id;c.classList.add('drag');try{e.dataTransfer.setData('text/plain',dragId)}catch(_){}});
+    c.addEventListener('dragend',()=>{c.classList.remove('drag')});
+  });
+  document.querySelectorAll('.mv select').forEach(sel=>sel.addEventListener('change',e=>{moveTo(sel.closest('.card').dataset.id,sel.value)}));
+  document.querySelectorAll('.col').forEach(col=>{
+    col.addEventListener('dragover',e=>{e.preventDefault();col.classList.add('over')});
+    col.addEventListener('dragleave',()=>col.classList.remove('over'));
+    col.addEventListener('drop',e=>{e.preventDefault();col.classList.remove('over');if(dragId)moveTo(dragId,col.dataset.stage);dragId=null});
+  });
+  renderReminders();
+}
+function cardHtml(a){
+  const late=a.follow&&a.follow<=today()&&a.stage!=='Rejected'&&a.stage!=='Offer';
+  const fd=daysAgo(a.follow);
+  return `<div class="card" draggable="true" data-id="${a.id}">
+    <div class="co">${esc(a.company)}</div><div class="ro">${esc(a.role)}</div>
+    <div class="chips"><span class="chip ${esc(a.mode)}">${esc(a.mode)}</span>${a.prio==='High'?'<span class="chip High">High</span>':''}
+    ${a.pay?`<span class="chip">${esc(a.pay)}</span>`:''}
+    ${late?`<span class="chip late">Follow up ${fd>0?fd+'d overdue':'today'}</span>`:(a.follow&&a.stage!=='Rejected'?`<span class="chip">Follow up ${esc(a.follow)}</span>`:'')}
+    ${isStale(a)?'<span class="chip stale">Quiet 14d+</span>':''}</div>
+    <div class="mv"><select aria-label="Move to stage">${STAGES.map(s=>`<option ${s===a.stage?'selected':''}>${s}</option>`).join('')}</select></div></div>`;
+}
+function renderReminders(){
+  const t=today();
+  const due=state.apps.filter(a=>a.follow&&a.follow<=t&&a.stage!=='Rejected'&&a.stage!=='Offer');
+  const stale=state.apps.filter(a=>isStale(a)&&!due.includes(a));
+  if(!due.length&&!stale.length){$('reminders').innerHTML='';return}
+  $('reminders').innerHTML=`<div class="remind"><h3>Needs attention</h3>`+
+    due.map(a=>`<button data-id="${a.id}"><span class="due">Follow up</span> – ${esc(a.company)}, ${esc(a.role)}</button>`).join('')+
+    stale.map(a=>`<button data-id="${a.id}">Quiet for 2+ weeks – ${esc(a.company)} (nudge or archive)</button>`).join('')+'</div>';
+  $('reminders').querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>openModal(b.dataset.id)));
+}
+function moveTo(id,stage){
+  const a=state.apps.find(x=>x.id===id);if(!a||a.stage===stage)return;
+  a.stage=stage;a.updated=today();(a.log=a.log||[]).push({s:stage,d:today()});
+  if(stage==='Applied'&&!a.applied){a.applied=today();if(!a.follow)a.follow=shift(5)}
+  save();renderAll();
+}
+
+/* Modal */
+function openModal(id){
+  editId=id||null;const a=id?state.apps.find(x=>x.id===id):null;
+  $('mTitle').textContent=a?'Edit application':'Add application';
+  $('fStage').innerHTML=STAGES.map(s=>`<option>${s}</option>`).join('');
+  $('fCo').value=a?.company||'';$('fRole').value=a?.role||'';$('fMode').value=a?.mode||'Remote';
+  $('fPrio').value=a?.prio||'Medium';$('fStage').value=a?.stage||'Saved';$('fSrc').value=a?.src||'LinkedIn';
+  $('fApplied').value=a?.applied||'';$('fFollow').value=a?.follow||'';$('fPay').value=a?.pay||'';
+  $('fLink').value=a?.link||'';$('fNotes').value=a?.notes||'';
+  $('delBtn').style.display=a?'':'none';
+  $('hist').innerHTML=a&&a.link?`<a href="${esc(a.link)}" target="_blank" rel="noopener">Open job posting ↗</a><br>`:'';
+  if(a?.log?.length)$('hist').innerHTML+='History: '+a.log.map(l=>`${esc(l.s)} (${esc(l.d)})`).join(' → ');
+  $('modal').hidden=false;$('fCo').focus();
+}
+function closeModal(){$('modal').hidden=true;editId=null}
+$('form').addEventListener('submit',e=>{
+  e.preventDefault();
+  const data={company:$('fCo').value.trim(),role:$('fRole').value.trim(),mode:$('fMode').value,prio:$('fPrio').value,
+    stage:$('fStage').value,src:$('fSrc').value,applied:$('fApplied').value,follow:$('fFollow').value,pay:$('fPay').value.trim(),
+    link:$('fLink').value.trim(),notes:$('fNotes').value};
+  if(!data.company||!data.role)return;
+  if(editId){
+    const a=state.apps.find(x=>x.id===editId);
+    if(a.stage!==data.stage){(a.log=a.log||[]).push({s:data.stage,d:today()});a.updated=today()}
+    Object.assign(a,data);
+  }else{
+    if(state.sample){state.apps=[];state.sample=false}
+    if(data.stage!=='Saved'&&!data.applied)data.applied=today();
+    if(data.stage==='Applied'&&!data.follow)data.follow=shift(5);
+    state.apps.push({id:uid(),...data,updated:today(),log:[{s:data.stage,d:today()}]});
+  }
+  save();closeModal();renderAll();
+});
+$('cancelBtn').addEventListener('click',closeModal);
+$('modal').addEventListener('mousedown',e=>{if(e.target===$('modal'))closeModal()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('modal').hidden)closeModal()});
+$('delBtn').addEventListener('click',()=>{
+  if($('delBtn').dataset.arm!==editId){$('delBtn').dataset.arm=editId;$('delBtn').textContent='Click again to delete';return}
+  state.apps=state.apps.filter(x=>x.id!==editId);$('delBtn').dataset.arm='';$('delBtn').textContent='Delete';
+  save();closeModal();renderAll();
+});
+$('addBtn').addEventListener('click',()=>{$('delBtn').textContent='Delete';openModal()});
+
+/* Insights */
+function renderStats(){
+  const A=state.apps;
+  const applied=A.filter(a=>a.stage!=='Saved'||a.applied);
+  const reached=(a,s)=>{const o=STAGES.indexOf(s);return STAGES.indexOf(a.stage)>=o&&a.stage!=='Rejected'||(a.log||[]).some(l=>l.s===s)};
+  const nApplied=A.filter(a=>a.stage!=='Saved').length;
+  const nInt=A.filter(a=>reached(a,'Interview')).length;
+  const nOff=A.filter(a=>reached(a,'Offer')).length;
+  const nRej=A.filter(a=>a.stage==='Rejected').length;
+  const pct=(n,d)=>d?Math.round(100*n/d)+'%':'–';
+  const remote=A.filter(a=>a.mode==='Remote').length;
+  const funnel=[['Saved',A.length],['Applied',nApplied],['Interview',nInt],['Offer',nOff]];
+  const max=Math.max(1,A.length);
+  const bySrc={};A.filter(a=>a.stage!=='Saved').forEach(a=>{const s=bySrc[a.src]||(bySrc[a.src]={n:0,i:0});s.n++;if(reached(a,'Interview'))s.i++});
+  const srcRows=Object.entries(bySrc).sort((a,b)=>b[1].n-a[1].n);
+  // applications per week, last 8 weeks
+  const weeks=[];for(let i=7;i>=0;i--){const end=-i*7,start=end-6;weeks.push({l:i===0?'This wk':i+'w ago',n:A.filter(a=>{if(!a.applied)return false;const d=daysAgo(a.applied);return d>=-end&&d<=-start}).length})}
+  const wmax=Math.max(1,...weeks.map(w=>w.n));
+  const stale=A.filter(isStale);
+  $('v-stats').innerHTML=`
+  <div class="grid">
+    <div class="kpi"><div class="v">${A.length}</div><div class="l">Tracked roles</div></div>
+    <div class="kpi"><div class="v">${nApplied}</div><div class="l">Applications sent</div></div>
+    <div class="kpi"><div class="v">${pct(nInt,nApplied)}</div><div class="l">Interview rate</div></div>
+    <div class="kpi"><div class="v">${pct(nOff,nInt)}</div><div class="l">Offer rate (of interviews)</div></div>
+    <div class="kpi"><div class="v">${pct(remote,A.length)}</div><div class="l">Remote roles</div></div>
+  </div>
+  <div class="two">
+    <div class="panel"><h3>Funnel</h3>${funnel.map(([n,v])=>`<div class="fr"><span class="nm">${n}</span><div class="tr"><div class="fl" style="width:${100*v/max}%"></div></div><span class="ct">${v}</span></div>`).join('')}
+      <div class="note">${nRej} rejected. Counts include roles that passed through a stage before moving on.</div></div>
+    <div class="panel"><h3>Applications per week</h3>${weeks.map(w=>`<div class="fr"><span class="nm">${w.l}</span><div class="tr"><div class="fl" style="width:${100*w.n/wmax}%"></div></div><span class="ct">${w.n}</span></div>`).join('')}
+      <div class="note">Consistency beats bursts. Aim for a steady weekly number.</div></div>
+  </div>
+  <div class="two">
+    <div class="panel"><h3>What's working: by source</h3>${srcRows.length?`<table><tr><th>Source</th><th>Applied</th><th>Interviews</th><th>Rate</th></tr>${srcRows.map(([s,v])=>`<tr><td>${esc(s)}</td><td>${v.n}</td><td>${v.i}</td><td>${pct(v.i,v.n)}</td></tr>`).join('')}</table>`:'<div class="empty">Nothing applied yet.</div>'}
+      <div class="note">Small samples mislead. Treat rates as hints until you have 10+ per source.</div></div>
+    <div class="panel"><h3>Gone quiet (14+ days)</h3>${stale.length?stale.map(a=>`<div class="fr">${esc(a.company)} – ${esc(a.role)} <span style="color:var(--mute)">(${daysAgo(a.updated||a.applied)}d)</span></div>`).join(''):'<div class="empty">Nothing stalled. Nice.</div>'}</div>
+  </div>`;
+}
+
+/* Data */
+function renderData(){
+  $('v-data').innerHTML=`<div class="panel"><h3>Export / import</h3>
+    <p class="note" style="margin-top:0">Your data lives only in this browser. Copy the JSON below to back it up, or paste a backup and press Import.</p>
+    <textarea class="io" id="io" spellcheck="false"></textarea>
+    <div class="acts" style="justify-content:flex-start">
+      <button class="btn" id="exp">Copy JSON</button><button class="btn" id="csv">Copy as CSV</button><button class="btn pri" id="imp">Import from box</button>
+      <span class="sp"></span><button class="btn dng" id="clr">Clear everything</button></div></div>`;
+  $('io').value=JSON.stringify(state.apps,null,1);
+  $('exp').onclick=()=>copy(JSON.stringify(state.apps,null,1),'JSON copied');
+  $('csv').onclick=()=>{const cols=['company','role','stage','mode','prio','src','pay','applied','follow','link','notes'];
+    const c=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+    copy([cols.join(',')].concat(state.apps.map(a=>cols.map(k=>c(a[k])).join(','))).join('\n'),'CSV copied')};
+  $('imp').onclick=()=>{try{const arr=JSON.parse($('io').value);if(!Array.isArray(arr))throw 0;
+    state.apps=arr.filter(a=>a&&a.company).map(a=>({id:a.id||uid(),company:String(a.company),role:String(a.role||''),stage:STAGES.includes(a.stage)?a.stage:'Saved',
+      mode:a.mode||'Remote',prio:a.prio||'Medium',src:a.src||'Other',pay:a.pay||'',link:a.link||'',notes:a.notes||'',applied:a.applied||'',follow:a.follow||'',updated:a.updated||today(),log:a.log||[]}));
+    state.sample=false;save();renderAll();toast('Imported '+state.apps.length+' applications')}catch(e){toast('That is not valid backup JSON')}};
+  let armed=false;
+  $('clr').onclick=()=>{if(!armed){armed=true;$('clr').textContent='Click again to erase all';return}
+    state={apps:[],sample:false};save();renderAll();toast('Cleared')};
+}
+function copy(t,msg){try{navigator.clipboard.writeText(t).then(()=>toast(msg),()=>toast('Select the text and copy manually'))}catch(e){toast('Select the text and copy manually')}}
+function toast(m){const d=document.createElement('div');d.className='toast';d.textContent=m;document.body.appendChild(d);setTimeout(()=>d.remove(),2200)}
+
+/* Nav */
+function show(v){
+  ['board','stats','data'].forEach(k=>{$('v-'+k).hidden=k!==v;$('t-'+k).setAttribute('aria-selected',k===v)});
+  if(v==='stats')renderStats();if(v==='data')renderData();
+}
+['board','stats','data'].forEach(k=>$('t-'+k).addEventListener('click',()=>show(k)));
+['q','fWork','fPri'].forEach(i=>$(i).addEventListener('input',renderBoard));
+function renderAll(){renderBoard();if(!$('v-stats').hidden)renderStats();if(!$('v-data').hidden)renderData()}
+load();renderBoard();
+</script>
+</body>
+</html>
